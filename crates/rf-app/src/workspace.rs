@@ -8151,6 +8151,7 @@ impl Drop for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dropdown = crate::select_box::current(window, cx);
         {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| crate::start_mark("first render"));
@@ -9222,7 +9223,7 @@ impl Render for Workspace {
             .children(crate::status_center::update_toast(&p, self.picker.is_some()))
             .children(quick_look_layer)
             .children(self.palette.clone())
-            .children(crate::fluent_menu::current(window, cx))
+            .children(dropdown.is_none().then(|| crate::fluent_menu::current(window, cx)).flatten())
             .children(crate::prompt::current(window, cx))
             .children(crate::prop_chooser::overlay(window, cx))
             .children(crate::torrent_choice::overlay(window, cx))
@@ -9241,6 +9242,7 @@ impl Render for Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(br)
             }))
+            .children(dropdown)
     }
 }
 

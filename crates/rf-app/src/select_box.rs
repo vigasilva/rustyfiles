@@ -55,9 +55,29 @@ impl Choice {
 #[derive(Default)]
 struct Host {
     open: Option<AnyWindowHandle>,
+    inline: Option<InlineHost>,
     closed: Option<(SharedString, Instant)>,
 }
 impl Global for Host {}
+
+struct InlineHost {
+    main: AnyWindowHandle,
+    view: Entity<SelectView>,
+    restore: Option<FocusHandle>,
+}
+
+/// The dropdown layer for its owner, above any settings page or dialog that opened it.
+pub fn current(window: &Window, cx: &App) -> Option<AnyElement> {
+    let inline = cx.try_global::<Host>()?.inline.as_ref()?;
+    (inline.main == window.window_handle()).then(|| {
+        div()
+            .absolute()
+            .inset_0()
+            .child(inline.view.clone())
+            .children(crate::fluent_menu::current(window, cx))
+            .into_any_element()
+    })
+}
 
 /// The field. `choices` is asked when it is clicked.
 pub fn select_box(id: impl Into<SharedString>, p: &Palette, label: impl Into<SharedString>, choices: impl Fn(&App) -> Vec<Choice> + 'static) -> AnyElement {
@@ -210,6 +230,18 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     let list_h = (choices.len() as f32 * m.row_h).min(LIST_MAX);
     let h = list_h + 2. * m.pad_y + if search { SEARCH_H } else { 0. };
 
+    // Wayland treats GPUI popup windows as toplevels. Keep the same searchable
+    // list and keyboard controls, but draw them in the window that owns the field.
+    if cfg!(target_os = "linux") {
+        let main = window.window_handle();
+        let restore = window.focused(cx);
+        let placement = Inline { field, width: w, height: h };
+        let view = cx.new(|cx| SelectView::new(key, choices, search, main, None, true, Some(placement), window, cx));
+        cx.default_global::<Host>().inline = Some(InlineHost { main, view, restore });
+        window.refresh();
+        return;
+    }
+
     let win = window.bounds();
     let area = window.display(cx).map(|d| d.bounds()).unwrap_or(win);
     let (ax, ay) = (f32::from(area.origin.x), f32::from(area.origin.y));
@@ -249,7 +281,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
                 crate::glass::keep_out_of_capture(h.hwnd.get());
             }
         }
-        cx.new(|cx| SelectView::new(key, choices, search, main, liquid.then_some(dark), opaque, w, cx))
+        cx.new(|cx| SelectView::new(key, choices, search, main, liquid.then_some(dark), opaque, None, w, cx))
     });
     match opened {
         Ok(h) => {
@@ -263,11 +295,28 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
 
 /// Closes the open popup (if any), after the current update.
 fn close_open(cx: &mut App) {
+    if let Some(InlineHost { main, restore, .. }) = cx.default_global::<Host>().inline.take() {
+        cx.defer(move |cx| {
+            let replaced = cx.default_global::<Host>().inline.as_ref().is_some_and(|inline| inline.main == main);
+            let _ = main.update(cx, |_, window, cx| {
+                if !replaced && let Some(restore) = restore {
+                    window.focus(&restore, cx);
+                }
+                window.refresh();
+            });
+        });
+    }
     let Some(w) = cx.default_global::<Host>().open.take() else { return };
     gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
     cx.defer(move |cx| {
         let _ = w.update(cx, |_, window, _| window.remove_window());
     });
+}
+
+struct Inline {
+    field: Bounds<Pixels>,
+    width: f32,
+    height: f32,
 }
 
 struct SelectView {
@@ -282,6 +331,7 @@ struct SelectView {
     focus: FocusHandle,
     scroll: ScrollHandle,
     main: AnyWindowHandle,
+    inline: Option<Inline>,
     done: bool,
     /// The liquid look: the list sits on real glass (`glass`), its rows are 34 high and one capsule (`glide`) is the highlight.
     liquid: bool,
@@ -295,7 +345,7 @@ struct SelectView {
 impl SelectView {
     /// `liquid`: `Some(dark)` for the liquid look over glass (and which tint), `None` otherwise.
     #[allow(clippy::too_many_arguments)]
-    fn new(key: SharedString, choices: Vec<Choice>, search: bool, main: AnyWindowHandle, liquid: Option<bool>, opaque: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(key: SharedString, choices: Vec<Choice>, search: bool, main: AnyWindowHandle, liquid: Option<bool>, opaque: bool, inline: Option<Inline>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let labels: Vec<SharedString> = choices.iter().map(|c| c.label.clone()).collect();
         let shown: Vec<usize> = (0..choices.len()).collect();
         let hl = initial_hl(&shown, &choices);
@@ -357,6 +407,7 @@ impl SelectView {
             focus,
             scroll,
             main,
+            inline,
             done: false,
             liquid: is_liquid,
             glass,
@@ -382,6 +433,9 @@ impl SelectView {
             return;
         }
         self.done = true;
+        if self.inline.is_some() && !cx.try_global::<Host>().and_then(|host| host.inline.as_ref()).is_some_and(|inline| inline.view.entity_id() == cx.entity_id()) {
+            return;
+        }
         cx.default_global::<Host>().closed = Some((self.key.clone(), Instant::now()));
         close_open(cx);
     }
@@ -538,7 +592,7 @@ impl Render for SelectView {
         } else {
             self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| theme::popup_fill(&p))
         };
-        v_flex()
+        let panel = v_flex()
             .size_full()
             .px(px(m.pad_x))
             .py(px(m.pad_y))
@@ -555,7 +609,41 @@ impl Render for SelectView {
                     .mb(px(m.pad_y))
                     .child(crate::text_menu::input(input).prefix(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)))
             }))
-            .child(list)
+            .child(list);
+        let Some(inline) = &self.inline else { return panel.into_any_element() };
+        let viewport = window.viewport_size();
+        let right = f32::from(viewport.width) - EDGE;
+        let bottom = f32::from(viewport.height) - EDGE;
+        let width = inline.width.min((right - EDGE).max(0.));
+        let height = inline.height.min((bottom - EDGE).max(0.));
+        let x = f32::from(inline.field.left()).clamp(EDGE, (right - width).max(EDGE));
+        let below = f32::from(inline.field.bottom()) + 4.;
+        let above = f32::from(inline.field.top()) - 4. - height;
+        let y = if below + height <= bottom { below } else { above }.clamp(EDGE, (bottom - height).max(EDGE));
+        div()
+            .id("select-layer")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.dismiss(cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.dismiss(cx)))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(theme::RADIUS)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .child(panel),
+            )
+            .into_any_element()
     }
 }
 

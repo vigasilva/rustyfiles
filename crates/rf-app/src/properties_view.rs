@@ -2465,6 +2465,7 @@ impl Render for PropsView {
                             .on_click(cx.listener(|v, _, window, cx| v.apply(false, window, cx))),
                     ),
             )
+            .children(crate::select_box::current(window, cx))
     }
 }
 
