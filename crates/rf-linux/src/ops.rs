@@ -741,6 +741,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a disposable directory on a second filesystem"]
+    fn cross_filesystem_move_preserves_the_source_when_copy_fails() {
+        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::net::UnixListener;
+
+        let source = scratch("cross-device");
+        let destination = PathBuf::from(std::env::var_os("RF_CROSS_FS_TEST_DEST").unwrap());
+        assert_ne!(std::fs::metadata(&source).unwrap().dev(), std::fs::metadata(&destination).unwrap().dev());
+
+        let tree = source.join("tree");
+        std::fs::create_dir_all(tree.join("nested")).unwrap();
+        std::fs::write(tree.join("nested/sample"), b"move across filesystems").unwrap();
+        std::os::unix::fs::symlink("nested/sample", tree.join("link")).unwrap();
+        assert!(transfer(Transfer::Move, std::slice::from_ref(&tree), &destination, &tracker()).unwrap());
+        assert_eq!(std::fs::read(destination.join("tree/nested/sample")).unwrap(), b"move across filesystems");
+        assert_eq!(std::fs::read_link(destination.join("tree/link")).unwrap(), Path::new("nested/sample"));
+        assert!(!tree.exists());
+
+        let incomplete = source.join("incomplete");
+        std::fs::create_dir(&incomplete).unwrap();
+        std::fs::write(incomplete.join("sample"), b"keep the source").unwrap();
+        let socket = incomplete.join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        assert!(transfer(Transfer::Move, std::slice::from_ref(&incomplete), &destination, &tracker()).is_err());
+        assert_eq!(std::fs::read(incomplete.join("sample")).unwrap(), b"keep the source");
+        assert!(socket.exists());
+        drop(listener);
+        std::fs::remove_dir_all(source).unwrap();
+    }
+
+    #[test]
     fn conflicts_are_asked_and_skip_is_kept() {
         let d = scratch("conflict");
         std::fs::create_dir(d.join("out")).unwrap();
