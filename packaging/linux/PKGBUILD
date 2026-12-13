@@ -1,6 +1,6 @@
 # Maintainer: EgeKayseri
 pkgname=rustyfiles-git
-pkgver=1.2.1.r2660.g6a0fcd78
+pkgver=1.2.1.r2664.g6edb0034
 pkgrel=1
 pkgdesc="Fast file manager that never freezes (tabs, dual panes, archives as folders) - Linux port"
 arch=('x86_64')
@@ -13,7 +13,7 @@ provides=('rustyfiles')
 conflicts=('rustyfiles')
 # Cargo's release profile already strips the executable.
 options=('!lto' '!strip' '!debug')
-_commit=6a0fcd78e732b6816ff4a8215bb16d83323f035d
+_commit=6edb00343e3a533c577445b1fa78a93f97fb8dc0
 source=("rustyfiles::git+${url}.git#commit=${_commit}")
 sha256sums=('SKIP')
 
