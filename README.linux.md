@@ -55,12 +55,13 @@ places, the Open/Save dialog replacement, the Dock and HyperGlass (Windows featu
 ## Install (Arch)
 
 ```sh
-git clone -b arch-linux https://github.com/EgeKayseri/rustyfiles-linux.git
-cd rustyfiles-linux/packaging/linux
+git clone -b arch-linux https://github.com/vigasilva/rustyfiles.git
+cd rustyfiles/packaging/linux
 makepkg -si
 ```
 
-Then make it the default file manager:
+The package builds the tested source revision recorded as `_commit` in `PKGBUILD`.
+To make rustyfiles the default file manager:
 
 ```sh
 xdg-mime default com.rustyfiles.linux.desktop inode/directory
