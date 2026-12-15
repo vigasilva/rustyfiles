@@ -2642,11 +2642,27 @@ fn send_to_items(targets: Vec<SendTarget>, drives: Vec<(PathBuf, String, L)>, it
         }
         out.extend(drives.into_iter().map(|(root, name, l)| {
             let items = items.clone();
-            if cfg!(target_os = "linux") {
-                Item::action(name, icon(l), move |_, cx| crate::status_center::transfer(cx, Transfer::Copy, items.clone(), root.clone()))
-            } else {
-                Item::action(name, icon(l), send(root, items))
-            }
+            #[cfg(target_os = "linux")]
+            return Item::action(name, icon(l), move |_, cx| {
+                let (root, items) = (root.clone(), items.clone());
+                let mounted = cx.background_spawn(async move {
+                    rf_linux::devices::drives().into_iter().find_map(|(d, volume)| {
+                        (d.root == root).then_some(volume.mount).flatten()
+                    })
+                });
+                cx.spawn(async move |cx| {
+                    let dest = mounted.await;
+                    cx.update(|cx| match dest {
+                        Some(dest) => crate::status_center::transfer(cx, Transfer::Copy, items, dest),
+                        None => crate::status_center::start(cx, t!("Gönder").into(), |_| {
+                            anyhow::bail!("{}", t!("Sürücü hazır değil"))
+                        }),
+                    });
+                })
+                .detach();
+            });
+            #[cfg(not(target_os = "linux"))]
+            Item::action(name, icon(l), send(root, items))
         }));
     }
     if out.is_empty() {
