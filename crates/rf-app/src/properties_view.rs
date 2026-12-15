@@ -2515,6 +2515,8 @@ impl Render for PropsView {
                     ),
             )
             .children(crate::select_box::current(window, cx))
+            .children(crate::fluent_menu::current(window, cx))
+            .children(crate::prompt::current(window, cx))
     }
 }
 
