@@ -704,7 +704,9 @@ pub mod fileactions {
 }
 
 pub mod fileinfo {
+    use std::os::unix::fs::MetadataExt;
     use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     pub const ARCHIVE: u32 = 0x20;
     pub const NOT_INDEXED: u32 = 0x2000;
@@ -723,16 +725,29 @@ pub mod fileinfo {
         pub opens_with: Option<String>,
     }
 
+    fn millis(time: std::io::Result<SystemTime>) -> i64 {
+        time.ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .and_then(|duration| duration.as_millis().try_into().ok())
+            .unwrap_or(0)
+    }
+
     pub fn info(path: &Path) -> std::io::Result<Info> {
         let meta = std::fs::symlink_metadata(path)?;
         Ok(Info {
             is_dir: meta.is_dir(),
             size: if meta.is_dir() { 0 } else { meta.len() },
+            size_on_disk: (!meta.is_dir()).then(|| meta.blocks().saturating_mul(512)),
+            created_ms: millis(meta.created()),
+            modified_ms: millis(meta.modified()),
+            accessed_ms: millis(meta.accessed()),
             ..Default::default()
         })
     }
-    pub fn size_on_disk(_path: &Path) -> Option<u64> { None }
-    pub fn opens_with(_path: &Path) -> Option<String> { None }
+    pub fn size_on_disk(path: &Path) -> Option<u64> {
+        std::fs::symlink_metadata(path).ok().map(|meta| meta.blocks().saturating_mul(512))
+    }
+    pub fn opens_with(path: &Path) -> Option<String> { crate::open_with::default_name(path) }
     pub fn zone_blocked(_path: &Path) -> bool { false }
     pub fn streams(_path: &Path) -> Vec<(String, u64)> { Vec::new() }
     pub fn mark_downloaded(_path: &Path, _from: &str) -> std::io::Result<()> { Ok(()) }

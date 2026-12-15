@@ -2757,6 +2757,13 @@ pub fn apply_component_theme(cx: &mut App) {
     match cx.global::<Settings>().theme {
         ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
         ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
+        #[cfg(target_os = "linux")]
+        ThemePref::System => match crate::theme::caelestia_dark() {
+            Some(true) => Theme::change(ThemeMode::Dark, None, cx),
+            Some(false) => Theme::change(ThemeMode::Light, None, cx),
+            None => Theme::sync_system_appearance(None, cx),
+        },
+        #[cfg(not(target_os = "linux"))]
         ThemePref::System => Theme::sync_system_appearance(None, cx),
     }
     // The component root paints the theme background under every window; keep it clear so

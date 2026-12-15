@@ -4213,10 +4213,10 @@ impl Workspace {
         ]);
         // (a folder pinned from inside an archive, a pinned FTP folder: no terminal can start there)
         if crate::ctx_menu::can_open_terminal(&path) {
-            items.extend([
-                Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), with(|_, p, _, _| crate::ctx_menu::open_terminal(p))),
-                Item::action(t!("Terminalde yönetici olarak aç"), MenuIcon::Lucide(L::ShieldCheck), with(|_, p, _, _| crate::ctx_menu::open_terminal_admin(p))),
-            ]);
+            items.push(Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), with(|_, p, _, _| crate::ctx_menu::open_terminal(p))));
+            if cfg!(windows) {
+                items.push(Item::action(t!("Terminalde yönetici olarak aç"), MenuIcon::Lucide(L::ShieldCheck), with(|_, p, _, _| crate::ctx_menu::open_terminal_admin(p))));
+            }
         }
         // a drive's disk usage, in a tab of its own (it was offered only on Home: a Discord report)
         if path.parent().is_none() && !rf_win::localized::is_network(&path) {
@@ -4224,7 +4224,7 @@ impl Workspace {
         }
         // Windows' own Map / Disconnect network drive, on a drive's row (discussion 1063: they were in the command palette only, and
         // were looked for here, as in File Explorer's This PC)
-        if path.parent().is_none() {
+        if cfg!(windows) && path.parent().is_none() {
             items.push(Item::action(t!("Ağ sürücüsüne bağlan…"), MenuIcon::Lucide(L::Network), with(|_, _, w, _| {
                 let owner = Self::hwnd(w).unwrap_or(0);
                 std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
@@ -4253,18 +4253,23 @@ impl Workspace {
                 tree.update(cx, |t, cx| t.collapse_all(cx));
             }));
         }
-        items.extend([
+        let properties_at = items.len();
+        items.push(
             // our Properties window (a drive gets its own page there)
             Item::action(t!("Özellikler"), MenuIcon::Lucide(L::Wrench), with(|ws, p, _, cx| {
                 crate::properties_view::open(vec![p], ws.images.clone(), cx);
             }))
             .hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)),
-            Item::Separator,
-            Item::Sub { hint: None, mnemonic: None, label: t!("Diğer seçenekleri göster").into(), icon: MenuIcon::Lucide(L::Ellipsis), items: Sub::Pending { key: "more", fallback: None }, click: None },
-        ]);
+        );
+        if cfg!(windows) {
+            items.extend([
+                Item::Separator,
+                Item::Sub { hint: None, mnemonic: None, label: t!("Diğer seçenekleri göster").into(), icon: MenuIcon::Lucide(L::Ellipsis), items: Sub::Pending { key: "more", fallback: None }, click: None },
+            ]);
+        }
         // a cloud or WSL place can be taken off the sidebar on its own (it comes back from Settings > Files and folders)
         if self.places.read(cx).cloud.iter().any(|c| c.path == path) {
-            let at = items.len() - 2;
+            let at = properties_at + 1;
             let key = path.to_string_lossy().into_owned();
             items.insert(
                 at,
@@ -4280,7 +4285,7 @@ impl Workspace {
         }
         // a drive can be taken off the lists of places (it comes back from Settings > Files and folders)
         if let Some(letter) = crate::settings_view::drive_letter(&path) {
-            let at = items.len() - 2;
+            let at = properties_at + 1;
             items.insert(
                 at,
                 Item::action(t!("Bu sürücüyü gizle"), MenuIcon::Lucide(L::EyeOff), move |_, cx| crate::settings::update(cx, move |s| crate::settings_view::set_drive_hidden(s, letter, true))),
@@ -4301,7 +4306,7 @@ impl Workspace {
         }
         // the row of quick buttons the file list's menu has (issue 53: "Can't do basic functions like copy, cut, delete, rename for
         // the folders at the left pane"). A drive's root can be pasted into, not cut, renamed or deleted.
-        let quick = {
+        let mut quick = {
             use crate::fluent_menu::Quick;
             let clip = |kind: rf_win::fileops::Transfer| {
                 let p = path.clone();
@@ -4342,6 +4347,9 @@ impl Workspace {
                 ),
             ]
         };
+        if !cfg!(windows) {
+            quick.retain(|q| q.icon != L::Share2);
+        }
         // Explorer's access keys, as the file list's menu has them (issue 1456: R for Properties did nothing on a drive)
         crate::ctx_menu::own_access_keys(&mut items);
         let menu = if cx.global::<crate::settings::Settings>().windows_file_explorer_theme {
@@ -4349,8 +4357,10 @@ impl Workspace {
         } else {
             crate::fluent_menu::show(Menu { quick, items }, at, window, cx)
         };
-        let view = self.active_tab().downgrade();
-        crate::ctx_menu::load_shell_more(menu.downgrade(), rf_win::ctxmenu::ShellTarget::One(path), view, cx);
+        if cfg!(windows) {
+            let view = self.active_tab().downgrade();
+            crate::ctx_menu::load_shell_more(menu.downgrade(), rf_win::ctxmenu::ShellTarget::One(path), view, cx);
+        }
     }
 
     /// Renames a folder of the sidebar or the folder tree (its menu's Rename, issue 53): asks the new name, renames it off the
@@ -5077,7 +5087,7 @@ impl Workspace {
                 "rename" => on("rename").then(|| {
                     cmd("cb-rename", L::TextCursorInput, "Yeniden adlandır  (F2)", renamable_sel, look("rename"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.rename_selection(w, cx))).into_any_element()
                 }),
-                "share" => on("share").then(|| cmd("cb-share", L::Share2, "Paylaş", writable_sel, look("share"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.share(w, cx))).into_any_element()),
+                "share" => (cfg!(windows) && on("share")).then(|| cmd("cb-share", L::Share2, "Paylaş", writable_sel, look("share"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.share(w, cx))).into_any_element()),
                 "delete" => on("delete").then(|| {
                     cmd("cb-delete", L::Trash, "Sil  (Del)", writable_sel, look("delete"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.delete_selected(false, w, cx))).into_any_element()
                 }),
@@ -8538,7 +8548,7 @@ impl Render for Workspace {
         // Taskbar title follows the active folder. With a plain hyphen, as Windows' own titles have ("Downloads - File Explorer");
         // the em dash was the odd one out on the taskbar and in Alt+Tab (discussion 861).
         let title = format!("{} - rustyfiles", self.active_tab().read(cx).title(cx));
-        if title != self.last_title {
+        if title != self.last_title && !(cfg!(target_os = "linux") && self.picker.is_some()) {
             window.set_window_title(&title);
             self.last_title = title;
         }

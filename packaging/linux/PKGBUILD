@@ -1,20 +1,22 @@
 # Maintainer: EgeKayseri
 pkgname=rustyfiles-git
-pkgver=1.2.1.r2664.g6edb0034
+pkgver=1.2.1.r2665.linux1
 pkgrel=1
 pkgdesc="Fast file manager that never freezes (tabs, dual panes, archives as folders) - Linux port"
 arch=('x86_64')
 url="https://github.com/vigasilva/rustyfiles"
 license=('MIT')
-depends=('wayland' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'libx11' 'libxcb' 'xdg-utils' 'openssl')
-optdepends=('wl-clipboard: copy and paste files with other programs')
+depends=('wayland' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'libx11' 'libxcb' 'xdg-utils' 'glib2' 'openssl')
+optdepends=('wl-clipboard: copy and paste files with other programs'
+            'udisks2: mount and eject drives'
+            'xdg-desktop-portal: use RustyFiles as a file chooser')
 makedepends=('git' 'rust' 'cargo' 'clang' 'cmake' 'pkgconf')
 provides=('rustyfiles')
 conflicts=('rustyfiles')
 # Cargo's release profile already strips the executable.
 options=('!lto' '!strip' '!debug')
-_commit=6edb00343e3a533c577445b1fa78a93f97fb8dc0
-source=("rustyfiles::git+${url}.git#commit=${_commit}")
+_tag=linux-v1.2.1
+source=("rustyfiles::git+${url}.git#tag=${_tag}")
 sha256sums=('SKIP')
 
 prepare() {
@@ -25,13 +27,11 @@ prepare() {
 build() {
   cd rustyfiles
   export CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rf-app --bin rustyfiles
+  cargo build --frozen --release -p rf-app -p rf-portal --bin rustyfiles --bin rustyfiles-portal
 }
 
 package() {
   cd rustyfiles
-  install -Dm755 target/release/rustyfiles "$pkgdir/usr/bin/rustyfiles"
-  install -Dm644 packaging/linux/com.rustyfiles.linux.desktop "$pkgdir/usr/share/applications/com.rustyfiles.linux.desktop"
-  install -Dm644 packaging/linux/rustyfiles.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/rustyfiles.png"
+  bash packaging/linux/stage.sh target/release "$pkgdir"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

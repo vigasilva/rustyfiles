@@ -1736,7 +1736,11 @@ impl FolderView {
         .detach();
     }
 
-    pub fn open_with(&self) {
+    pub fn open_with(&self, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        crate::linux_open_with::show(self.selection_paths(), _window, _cx);
+
+        #[cfg(not(target_os = "linux"))]
         if let Some(p) = self.selection_paths().into_iter().next() {
             rf_win::sta::run(move |_| {
                 let _ = rf_win::shell::open_with(&p);

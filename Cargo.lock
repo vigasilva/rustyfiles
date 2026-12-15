@@ -3245,8 +3245,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3413,8 +3411,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79cac5cbd3485c1e3db8eafd5dc69019188f5cb0a39846946af772efa386f624"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -7640,6 +7636,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-portal"
+version = "1.2.1"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "log",
+ "rf-dialog",
+ "serde_json",
+ "tokio",
+ "url",
+ "zbus",
+]
+
+[[package]]
 name = "rf-shellguard"
 version = "1.2.1"
 dependencies = [
@@ -9467,8 +9477,10 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2 0.6.5",
  "tokio-macros",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -11463,6 +11475,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_repr",
+ "tokio",
  "tracing",
  "uds_windows",
  "uuid",

@@ -18,7 +18,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git rust clang cmake pkgconf \
             wayland libxkbcommon libxkbcommon-x11 vulkan-icd-loader \
-            fontconfig freetype2 libx11 libxcb xdg-utils openssl
+            fontconfig freetype2 libx11 libxcb xdg-utils glib2 openssl
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -32,4 +32,4 @@ jobs:
           RF_CROSS_FS_TEST_DEST="$cross_fs" cargo test --locked -p rf-linux \
             cross_filesystem_move_preserves_the_source_when_copy_fails -- --ignored
       - name: Build the Linux release executable
-        run: cargo build --locked --release -p rf-app --bin rustyfiles
+        run: cargo build --locked --release -p rf-app -p rf-portal --bin rustyfiles --bin rustyfiles-portal

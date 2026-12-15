@@ -272,44 +272,6 @@ pub mod glass_watch {
     }
 }
 
-pub mod picker {
-    use std::cell::Cell;
-    use std::path::PathBuf;
-    use std::rc::Rc;
-    use gpui_kit::component::input::InputState;
-    use gpui_kit::*;
-    use rustyfiles_dialog::proto::{Mode, Request};
-    use crate::folder_view::FolderView;
-    use crate::theme::Palette;
-    use crate::workspace::Workspace;
-
-    pub const PICK_PREFIX: &str = "\u{1}pick:";
-
-    pub struct PickSession {
-        pub req: Request,
-        pub name: Entity<InputState>,
-        pub filter_ix: Cell<u32>,
-        pub touched: Cell<bool>,
-        pub ok_at: Rc<Cell<Option<Bounds<Pixels>>>>,
-    }
-    impl PickSession {
-        pub fn patterns(&self) -> String { String::new() }
-        pub fn folders_only(&self) -> bool { self.req.mode == Mode::Folder }
-    }
-
-    pub fn begin(_pipe: String, cx: &mut App) { cx.quit(); }
-    pub(crate) fn mirror_windows_apps(_apps: Vec<String>) {}
-    pub(crate) fn renamed_for_type(_name: &str, _old: &str, _new: &str) -> Option<String> { None }
-    pub(crate) fn cancel(_ws: &mut Workspace, _window: &mut Window) {}
-    pub(crate) fn answer_cancel(_ws: &mut Workspace) {}
-    pub(crate) fn picked(_ws: &mut Workspace, _paths: Vec<PathBuf>, _window: &mut Window, _cx: &mut Context<Workspace>) {}
-    pub(crate) fn accept(_ws: &mut Workspace, _window: &mut Window, _cx: &mut Context<Workspace>) {}
-    pub(crate) fn pick_address_file(_ws: &mut Workspace, _tab: Entity<FolderView>, _path: PathBuf, _window: &mut Window, _cx: &mut Context<Workspace>) {}
-    pub(crate) fn footer(_ws: &mut Workspace, _s: &Rc<PickSession>, _p: &Palette, _window: &mut Window, _cx: &mut Context<Workspace>) -> AnyElement {
-        div().into_any_element()
-    }
-}
-
 pub mod update_splash {
     pub const ARG: &str = "--update-splash";
     pub fn run() {}

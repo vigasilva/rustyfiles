@@ -1,0 +1,21 @@
+[package]
+name = "rf-portal"
+description = "XDG FileChooser backend for RustyFiles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rustyfiles-portal"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+log.workspace = true
+env_logger = "0.11"
+rf-dialog = { path = "../rf-dialog" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "process", "io-util"] }
+url = "2"
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }

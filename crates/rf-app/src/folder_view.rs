@@ -1904,6 +1904,7 @@ impl FolderView {
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| this.on_row_right_down(vi, None, window, cx)),
                     )
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
+                    .map(|d| self.file_drag_source(d, shell_icon.clone(), cat, p.dark, cx))
                     .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, is_dir, &p, Some(cx.entity().downgrade())))
                     .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                         this.item_hover(vi, *on, window, cx);
@@ -5008,7 +5009,7 @@ impl FolderView {
         // it too: issue 1011)
         let tag_dot = self.path_of(ei).and_then(|p| crate::tags::first_color(&p, cx));
         // (and the picture's own drawn size inside the square box: the corner play mark sits on the picture, not on the box)
-        let (visual, drawn_px, pic): (AnyElement, Pixels, (Pixels, Pixels)) = match thumb {
+        let (visual, drawn_px, pic): (AnyElement, Pixels, (Pixels, Pixels)) = match thumb.clone() {
             Some(im) => {
                 // The picture's own proportions, fitted to the square box by hand: a portrait picture (a phone's video) kept the box's
                 // width and took its height from its proportions, out of the tile, whatever `ObjectFit::Contain` was asked for.
@@ -5293,7 +5294,7 @@ impl FolderView {
         }
         };
         let a11y = (name_text.to_string(), a11y_item_description(e, card_dir_size.as_deref()));
-        Some(self.finish_cell(base, vi, ei, part, g, corner_check, false, renaming_here, a11y, cx))
+        Some(self.finish_cell(base, vi, ei, part, g, corner_check, false, renaming_here, a11y, thumb, cat, cx))
     }
 
     /// One picture of the Photos layout: its thumbnail over the whole cell (`g.tile_w` by `g.row_h - 4`, which the layout made the
@@ -5306,7 +5307,7 @@ impl FolderView {
         let selected = self.selected.contains(&ei);
         let renaming_here = self.renaming.as_ref().is_some_and(|(i, _)| *i == ei);
         let centered = |inner: AnyElement| div().size_full().flex().items_center().justify_center().rounded(px(4.)).bg(p.tile_bg).child(inner).into_any_element();
-        let visual: AnyElement = match thumb {
+        let visual: AnyElement = match thumb.clone() {
             Some(im) if real => {
                 let size = im.size(0);
                 self.note_photo_aspect(ei, (size.width.0 as f32).max(1.) / (size.height.0 as f32).max(1.));
@@ -5370,12 +5371,12 @@ impl FolderView {
             let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
             (crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())), a11y_item_description(e, None))
         };
-        self.finish_cell(base, vi, ei, part, g, corner_check, true, renaming_here, a11y, cx).flex_shrink_0()
+        self.finish_cell(base, vi, ei, part, g, corner_check, true, renaming_here, a11y, thumb, cat, cx).flex_shrink_0()
     }
 
     /// What every tile of the grid shares once its inside is made (`base`): its box, selection look, mouse and drag handling.
     #[allow(clippy::too_many_arguments)]
-    fn finish_cell(&self, base: Div, vi: usize, ei: u32, part: Option<usize>, g: &GridCellCtx, corner_check: Option<Stateful<Div>>, mark_in_corner: bool, renaming_here: bool, a11y: (String, String), cx: &mut Context<Self>) -> Stateful<Div> {
+    fn finish_cell(&self, base: Div, vi: usize, ei: u32, part: Option<usize>, g: &GridCellCtx, corner_check: Option<Stateful<Div>>, mark_in_corner: bool, renaming_here: bool, a11y: (String, String), thumb: Option<Arc<RenderImage>>, cat: Category, cx: &mut Context<Self>) -> Stateful<Div> {
         let GridCellCtx { hover_select, p, tile_w, row_h, hover, .. } = *g;
         let e = &self.entries[ei as usize];
         let selected = self.selected.contains(&ei);
@@ -5418,6 +5419,7 @@ impl FolderView {
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, Some(ev.position), window, cx)),
             )
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
+            .map(|d| self.file_drag_source(d, thumb, cat, p.dark, cx))
             .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
             // Settings → "Select files and folders on hover"; in a sliced row the tile's fill follows the whole tile.
             .on_hover(cx.listener(move |this, on: &bool, window, cx| {
@@ -5937,6 +5939,33 @@ impl FolderView {
             .child(text.into())
     }
 
+    fn file_drag_source(
+        &self,
+        row: Stateful<Div>,
+        _picture: Option<Arc<RenderImage>>,
+        _category: Category,
+        _dark: bool,
+        _cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        #[cfg(target_os = "linux")]
+        {
+            let view = _cx.entity().downgrade();
+            return linux_file_drag(row, _picture, _category, _dark, move |cx| {
+                view.update(cx, |this, _| {
+                    if this.drag_origin.as_ref().is_none_or(|press| press.band.is_some()) {
+                        return Vec::new();
+                    }
+                    this.drag_origin = None;
+                    this.slow_click = None;
+                    this.hover_pick = None;
+                    this.selection_with_kind()
+                }).unwrap_or_default()
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        row
+    }
+
     fn on_drag_motion(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = &self.drag_origin else { return };
         if ev.pressed_button != Some(MouseButton::Left) {
@@ -5964,6 +5993,7 @@ impl FolderView {
             self.update_marquee(ev.position, cx);
             return;
         }
+        #[cfg(not(target_os = "linux"))]
         if d.x.abs() + d.y.abs() > px(8.) {
             self.drag_origin = None;
             self.slow_click = None;
@@ -8178,6 +8208,7 @@ impl FolderView {
                     MouseButton::Right,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, Some(ev.position), window, cx)),
                 )
+                .map(|d| self.file_drag_source(d, shell_icon.clone(), cat, p.dark, cx))
                 .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
                 .child(
@@ -9136,7 +9167,7 @@ impl FolderView {
                     .hover(|s| s.bg(p.hover))
                     .cursor_pointer()
                     // (with Windows' icons, nothing of ours stands in for one still on its way)
-                    .child(match picture {
+                    .child(match picture.clone() {
                         None if use_win => div().size(px(16.)).flex_shrink_0().into_any_element(),
                         picture => home_icon(picture, icons::icon_for(cat), 16., Some(theme::kind_color(cat, p.dark))),
                     })
@@ -9161,24 +9192,34 @@ impl FolderView {
                             .text_color(p.text_secondary)
                             .child(time),
                     )
-                    // dragged out like a row of the list
-                    .on_mouse_down(MouseButton::Left, {
-                        let target = target.clone();
-                        cx.listener(move |this, ev: &MouseDownEvent, _, _| this.home_press = Some((target.clone(), ev.position)))
+                    .map(|row| {
+                        #[cfg(target_os = "linux")]
+                        {
+                            let target = target.clone();
+                            linux_file_drag(row, picture, cat, p.dark, move |_| vec![(target.clone(), is_dir)])
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        {
+                            row
+                            .on_mouse_down(MouseButton::Left, {
+                                let target = target.clone();
+                                cx.listener(move |this, ev: &MouseDownEvent, _, _| this.home_press = Some((target.clone(), ev.position)))
+                            })
+                            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                                let Some((path, at)) = this.home_press.as_ref() else { return };
+                                if ev.pressed_button != Some(MouseButton::Left) {
+                                    this.home_press = None;
+                                    return;
+                                }
+                                let (dx, dy) = (f32::from(ev.position.x - at.x), f32::from(ev.position.y - at.y));
+                                if dx * dx + dy * dy > 36.0 {
+                                    let path = path.clone();
+                                    this.home_press = None;
+                                    crate::ops::drag_paths_out(vec![path]);
+                                }
+                            }))
+                        }
                     })
-                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
-                        let Some((path, at)) = this.home_press.as_ref() else { return };
-                        if ev.pressed_button != Some(MouseButton::Left) {
-                            this.home_press = None;
-                            return;
-                        }
-                        let (dx, dy) = (f32::from(ev.position.x - at.x), f32::from(ev.position.y - at.y));
-                        if dx * dx + dy * dy > 36.0 {
-                            let path = path.clone();
-                            this.home_press = None;
-                            crate::ops::drag_paths_out(vec![path]);
-                        }
-                    }))
                     // a right click: the item selected and Windows' menu for it (copy, delete, Open with, Properties…), issue 440
                     .on_mouse_down(MouseButton::Right, {
                         let target = target.clone();
@@ -10310,7 +10351,7 @@ impl Render for FolderView {
                 }
                 this.properties(cx)
             }))
-            .on_action(cx.listener(|this, _: &OpenWith, _, _| this.open_with()))
+            .on_action(cx.listener(|this, _: &OpenWith, window, cx| this.open_with(window, cx)))
             .on_action(cx.listener(|this, _: &CopyItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Copy, window, cx)))
             .on_action(cx.listener(|this, _: &CutItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Move, window, cx)))
             .on_action(cx.listener(|this, _: &PasteItems, window, cx| this.paste(window, cx)))
@@ -11277,6 +11318,44 @@ mod same_type_tests {
         assert_eq!(same_type_key("photos.2024", true), None, "a folder's dot is no extension");
         assert_eq!(same_type_key("archive.tar.gz", false), Some("gz".into()));
     }
+}
+
+/// Start the native drag after GPUI has registered the gesture. The compositor draws the only icon.
+#[cfg(target_os = "linux")]
+fn linux_file_drag(
+    row: Stateful<Div>,
+    picture: Option<Arc<RenderImage>>,
+    category: Category,
+    dark: bool,
+    resolve: impl Fn(&mut App) -> Vec<(PathBuf, bool)> + 'static,
+) -> Stateful<Div> {
+    row.on_drag((), move |_, _, window, cx| {
+        let files: Vec<_> = resolve(cx).into_iter().filter(|(path, _)| {
+            path.is_absolute() && !path.parent().is_some_and(crate::archive_view::is_browsable_path_by_name)
+        }).collect();
+        if !files.is_empty() {
+            let preview = picture.clone().or_else(|| drag_icon_for_kind(category, dark, cx));
+            let paths = FileDragPaths::new(files).with_preview(preview);
+            window.defer(cx, move |window, cx| {
+                window.start_native_file_drag(paths, cx);
+            });
+        }
+        cx.new(|_| EmptyView)
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn drag_icon_for_kind(category: Category, dark: bool, cx: &App) -> Option<Arc<RenderImage>> {
+    use gpui_kit::assets::IconNamed as _;
+
+    let path = icons::icon_for(category).path();
+    let bytes = cx.asset_source().load(&path).ok()??;
+    let svg = std::str::from_utf8(&bytes).ok()?;
+    let tint = Rgba::from(theme::kind_color(category, dark));
+    let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let color = format!("#{:02x}{:02x}{:02x}", byte(tint.r), byte(tint.g), byte(tint.b));
+    let svg = svg.replace("currentColor", &color);
+    cx.svg_renderer().render_single_frame(svg.as_bytes(), 1.0).ok()
 }
 
 /// Use the rendered path, so a refresh during a drag cannot retarget it by shifting row indices.

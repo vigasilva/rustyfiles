@@ -49,10 +49,30 @@ And in this branch (`crates/rf-linux/src/ops.rs` and the stubs it replaces):
 - Linux words in the interface (Trash, Super+E, "start when you log in"), and the Windows-only
   settings pages and Quick setup rows (Explorer, Dock, HyperGlass, admin, start with Windows) are hidden
 
-Not there yet on Linux: the "Open with" list of programs, Space preview (DirectLook), network
-places, the Open/Save dialog replacement, the Dock and HyperGlass (Windows features).
+- **Properties** opens as a floating dialog with timestamps and allocated size from Linux metadata.
+  Background menus provide RustyFiles' folder and text-file creation commands.
 
-## Install (Arch)
+- **Open with** lists installed file associations using GIO. Properties can also change the default
+  app for the file type.
+
+- **Open and Save dialogs** have an opt-in [XDG FileChooser backend](packaging/linux/portal/README.md)
+  for applications that use the portal.
+
+Not there yet on Linux: Space preview (DirectLook), network places, the Dock and HyperGlass.
+
+## Install on Linux
+
+Download the x86-64 build from [GitHub Releases](https://github.com/vigasilva/rustyfiles/releases).
+
+- On Arch, install the `.pkg.tar.zst` with `sudo pacman -U <package>`.
+- On other glibc distributions, extract the `x86_64-gnu` archive and run
+  `./usr/bin/rustyfiles` from the extracted directory. This build targets a
+  glibc 2.39 or newer desktop with XCB, xkbcommon, Fontconfig, FreeType, a Vulkan
+  driver, GLib/GIO, and xdg-utils. To register the launcher system-wide, copy
+  the archive's `usr/bin/rustyfiles` to `/usr/bin` and its desktop entry and icon
+  to the corresponding locations under `/usr/share`.
+
+### Build on Arch
 
 ```sh
 git clone -b arch-linux https://github.com/vigasilva/rustyfiles.git
@@ -60,7 +80,7 @@ cd rustyfiles/packaging/linux
 makepkg -si
 ```
 
-The package builds the tested source revision recorded as `_commit` in `PKGBUILD`.
+The package builds the tested Linux release tag recorded in `PKGBUILD`.
 To make rustyfiles the default file manager:
 
 ```sh

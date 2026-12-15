@@ -77,6 +77,28 @@ pub struct Response {
     pub windows: bool,
 }
 
+#[cfg(target_os = "linux")]
+pub type PortalChoice = (String, String, Vec<(String, String)>, String);
+
+/// Linux portal requests use the same controls and preserve non-UTF-8 initial paths.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortalRequest {
+    pub request: Request,
+    pub folder: Option<Vec<u8>>,
+    pub choices: Vec<PortalChoice>,
+}
+
+/// Linux paths are byte strings. Converting them through String would change some filenames.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct PortalReply {
+    pub accepted: bool,
+    pub paths: Vec<Vec<u8>>,
+    pub filter_index: u32,
+    pub choices: Vec<(String, String)>,
+}
+
 /// The programs whose Open / Save windows stay Windows' own (issue 371: "a per-app blacklist ... One incompatible app wouldn't
 /// force the feature off for everyone"): one program name per line ("myapp.exe"), in `%LOCALAPPDATA%\rustyfiles`. rustyfiles
 /// writes it from its settings (`Settings::dialog_windows_apps`); the DLL, loaded in the app that asks, only reads it. A test

@@ -463,13 +463,19 @@ impl LookWindow {
         crate::share::open(hwnd_of(window), vec![self.path.clone()], cx);
     }
 
-    fn open_with(&self) {
-        let p = self.path.clone();
-        rf_win::sta::run(move |_| {
-            if let Err(e) = rf_win::shell::open_with(&p) {
-                log::warn!("look open with: {e:#}");
-            }
-        });
+    fn open_with(&self, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        crate::linux_open_with::show(vec![self.path.clone()], _window, _cx);
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let p = self.path.clone();
+            rf_win::sta::run(move |_| {
+                if let Err(e) = rf_win::shell::open_with(&p) {
+                    log::warn!("look open with: {e:#}");
+                }
+            });
+        }
     }
 
     fn drag_out(&self) {
@@ -541,7 +547,7 @@ impl LookWindow {
             .child(self.button("look-share", L::Share, t!("Paylaş").into(), false, p).on_click(cx.listener(|v, _, window, cx| v.share(window, cx))))
             .child(
                 self.button("look-openwith", L::SquareArrowOutUpRight, t!("Birlikte aç").into(), false, p)
-                    .on_click(cx.listener(|v, _, _, _| v.open_with())),
+                    .on_click(cx.listener(|v, _, window, cx| v.open_with(window, cx))),
             )
             .child(self.button("look-open", L::ExternalLink, run_tip, false, p).on_click(cx.listener(|v, _, window, _| {
                 v.open_file();

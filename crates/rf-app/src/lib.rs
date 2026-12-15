@@ -8,11 +8,13 @@ pub mod desktop_typeahead;
 #[cfg(target_os = "linux")]
 mod linux_stubs;
 #[cfg(target_os = "linux")]
+mod linux_open_with;
+#[cfg(target_os = "linux")]
 pub use linux_stubs::{dock, shell, video_thumb};
 #[cfg(target_os = "linux")]
 pub(crate) use linux_stubs::{
     admin_helper, convert_video_helper, desktop_page, dock_page, fast_start, glass, glass_watch,
-    gpui_windows, installer, picker, shell_view, shellless, snip, taskbar_preview, update_splash,
+    gpui_windows, installer, shell_view, shellless, snip, taskbar_preview, update_splash,
     video_thumb_helper,
 };
 
@@ -99,7 +101,6 @@ mod open_rules_page;
 mod ops;
 mod multi_rename;
 mod organizer;
-#[cfg(windows)]
 mod picker;
 mod nav_touch;
 mod ui_stall;
@@ -1120,7 +1121,8 @@ pub fn main() {
         _ => String::new(),
     };
     // RUSTYFILES_MULTI_INSTANCE=1 skips forwarding (automated tests run several copies).
-    let multi = std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_some() || bar_preview || dock || snip_only;
+    let standalone_picker = cfg!(target_os = "linux") && pick.as_deref() == Some("-");
+    let multi = standalone_picker || std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_some() || bar_preview || dock || snip_only;
     // the dock is a single instance of its own group: a second `--dock` greets the first and ends; the guard lives to the end
     let dock_instance = if dock {
         match dock::acquire() {
@@ -1262,6 +1264,8 @@ pub fn main() {
         cx.on_keyboard_layout_change(actions::rebind).detach();
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
+        #[cfg(target_os = "linux")]
+        theme::follow_caelestia(cx);
         if let Some(page) = &settings_arg {
             settings_view::open_place(settings_nav::place_from_arg(page), cx);
         }
@@ -1410,11 +1414,19 @@ pub fn main() {
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
         cx.on_window_closed(move |cx, id| {
             workspace::save_closed_placement(id, cx);
-            last_window::settle(cx, switcher_preview);
+            if standalone_picker && cx.windows().is_empty() {
+                cx.quit();
+            } else {
+                last_window::settle(cx, switcher_preview);
+            }
         })
         .detach();
         cx.activate(true);
     });
+    #[cfg(target_os = "linux")]
+    if standalone_picker {
+        picker::flush_portal_reply();
+    }
     rf_win::handover::trace("main: event loop ended");
     // (the host's process says why it ended when no earlier line did)
     shell::exits::after_run();

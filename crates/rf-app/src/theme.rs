@@ -124,12 +124,135 @@ pub fn follow_system_accent(cx: &mut App) {
             }
             while rx.try_recv().is_ok() {}
             if reread_system_accent() {
-                log::info!("theme: Windows' accent colour changed");
+                log::info!("theme: desktop colours changed");
                 let _ = cx.update(|cx| cx.refresh_windows());
             }
         }
     })
     .detach();
+}
+
+/// Watch the directory so atomic replacements of scheme.json also trigger a reload.
+#[cfg(target_os = "linux")]
+pub fn follow_caelestia(cx: &mut App) {
+    use futures::StreamExt as _;
+    let Some(path) = caelestia_scheme_path() else { return };
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    cx.spawn(async move |cx| {
+        let dir = path.parent().expect("scheme path has a parent").to_path_buf();
+        let _watch = cx.background_executor().spawn(async move {
+            rf_win::watch::watch_dir_changes(&dir, std::time::Duration::from_millis(150), move |changes| {
+                if changes.rescan || changes.names.iter().any(|name| name == "scheme.json") {
+                    let _ = tx.unbounded_send(());
+                }
+            }).ok()
+        }).await;
+        loop {
+            let file = path.clone();
+            let scheme = cx.background_executor().spawn(async move {
+                parse_caelestia_scheme(&std::fs::read(file).ok()?)
+            }).await;
+            let changed = {
+                let mut current = CAELESTIA_SCHEME.write().unwrap_or_else(|e| e.into_inner());
+                if current.as_deref() == scheme.as_ref() {
+                    false
+                } else {
+                    *current = scheme.map(std::sync::Arc::new);
+                    true
+                }
+            };
+            if changed {
+                log::info!("theme: Caelestia colours changed");
+                let _ = cx.update(|cx| {
+                    crate::settings::apply_component_theme(cx);
+                    cx.refresh_windows();
+                });
+            }
+            if rx.next().await.is_none() {
+                break;
+            }
+            while rx.try_recv().is_ok() {}
+        }
+    }).detach();
+}
+
+/// Caelestia's current generated palette. XDG_STATE_HOME is where Caelestia stores
+/// `scheme.json`; fall back to the XDG default when it is unset.
+#[cfg(target_os = "linux")]
+fn caelestia_scheme_path() -> Option<std::path::PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state")))
+        .filter(|p| p.is_absolute())?;
+    Some(state.join("caelestia/scheme.json"))
+}
+
+#[cfg(target_os = "linux")]
+#[derive(PartialEq)]
+struct CaelestiaScheme {
+    dark: Option<bool>,
+    colours: std::collections::HashMap<String, gpui_kit::Hsla>,
+}
+
+#[cfg(target_os = "linux")]
+static CAELESTIA_SCHEME: std::sync::RwLock<Option<std::sync::Arc<CaelestiaScheme>>> = std::sync::RwLock::new(None);
+
+#[cfg(target_os = "linux")]
+fn caelestia_scheme() -> Option<std::sync::Arc<CaelestiaScheme>> {
+    CAELESTIA_SCHEME.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[cfg(target_os = "linux")]
+pub fn caelestia_dark() -> Option<bool> {
+    caelestia_scheme()?.dark
+}
+
+#[cfg(target_os = "linux")]
+fn parse_caelestia_scheme(bytes: &[u8]) -> Option<CaelestiaScheme> {
+    let v = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
+    let dark = match v.get("mode").and_then(|x| x.as_str()) {
+        Some("dark") => Some(true),
+        Some("light") => Some(false),
+        _ => None,
+    };
+    let object = v.get("colours").or_else(|| v.get("colors")).and_then(|x| x.as_object())?;
+    let colours: std::collections::HashMap<_, _> = object.iter().filter_map(|(name, value)| {
+        let raw = value.as_str()?;
+        let hex = if raw.starts_with('#') { raw.to_owned() } else { format!("#{raw}") };
+        crate::themes::parse_hex(&hex).map(|c| (name.clone(), c))
+    }).collect();
+    (!colours.is_empty()).then_some(CaelestiaScheme { dark, colours })
+}
+
+#[cfg(target_os = "linux")]
+fn apply_caelestia(p: &mut Palette, scheme: &CaelestiaScheme) {
+    if scheme.dark.is_some_and(|dark| dark != p.dark) { return; }
+    let get = |name: &str| -> Option<gpui_kit::Hsla> {
+        scheme.colours.get(name).copied()
+    };
+    let set = |slot: &mut gpui_kit::Hsla, name: &str| {
+        if let Some(c) = get(name) { *slot = gpui_kit::Hsla { h: c.h, s: c.s, l: c.l, ..*slot }; }
+    };
+    set(&mut p.window_bg, "background");
+    set(&mut p.titlebar_bg, "surface");
+    set(&mut p.sidebar_bg, "surfaceContainer");
+    set(&mut p.content_bg, "surfaceContainerLow");
+    set(&mut p.card_bg, "surfaceContainerHigh");
+    set(&mut p.bar_bg, "surfaceContainer");
+    set(&mut p.tile_bg, "surfaceContainer");
+    set(&mut p.tile_hover, "surfaceContainerHigh");
+    set(&mut p.border, "outlineVariant");
+    set(&mut p.divider, "outlineVariant");
+    set(&mut p.text, "onSurface");
+    set(&mut p.text_secondary, "onSurfaceVariant");
+    set(&mut p.text_tertiary, "outline");
+    set(&mut p.accent, "primary");
+    set(&mut p.accent_text, "onPrimary");
+    set(&mut p.hover, "surfaceVariant");
+    set(&mut p.pressed, "surfaceContainerHighest");
+    set(&mut p.selection, "primaryContainer");
+    set(&mut p.selection_border, "primary");
+    set(&mut p.tab_active, "surfaceContainerHigh");
+    set(&mut p.danger, "error");
 }
 
 impl Palette {
@@ -242,14 +365,21 @@ impl Palette {
     }
 
     pub fn for_window(window: &Window) -> Self {
-        let mut p = match crate::settings::theme_override() {
+        let theme = crate::settings::theme_override();
+        #[cfg(target_os = "linux")]
+        let scheme = caelestia_scheme();
+        let mut p = match theme {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
             crate::settings::ThemePref::Black => Self::black(),
             // Linux: the desktop's own setting (KDE, pywal, GNOME: rf_win::accent), since without a settings portal GPUI says light
             #[cfg(target_os = "linux")]
             crate::settings::ThemePref::System => {
-                if rf_win::accent::apps_use_dark() { Self::dark() } else { Self::light() }
+                if scheme.as_ref().and_then(|s| s.dark).unwrap_or_else(rf_win::accent::apps_use_dark) {
+                    Self::dark()
+                } else {
+                    Self::light()
+                }
             }
             #[cfg(not(target_os = "linux"))]
             crate::settings::ThemePref::System => match window.appearance() {
@@ -289,9 +419,15 @@ impl Palette {
             let base = system_accent().map_or(grey, |acc| mix_rgb(grey, acc.base(), share));
             p.window_bg = Hsla { a, ..hex(base) };
         }
-        // the user's theme folder: its colours over these (issues 93 and 94)
+        // Caelestia's live desktop scheme, then the user's explicit theme folder (issues 93 and 94).
+        #[cfg(target_os = "linux")]
+        if theme != crate::settings::ThemePref::Black {
+            if let Some(scheme) = &scheme {
+                apply_caelestia(&mut p, scheme);
+            }
+        }
         crate::themes::apply(&mut p);
-        if crate::settings::theme_override() == crate::settings::ThemePref::Black {
+        if theme == crate::settings::ThemePref::Black {
             // (opaque black whatever the material: no glass, no washes)
             return p;
         }

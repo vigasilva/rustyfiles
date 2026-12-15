@@ -8,6 +8,7 @@
 
 pub mod platform;
 pub mod ops;
+pub mod open_with;
 pub mod devices;
 pub mod inotify;
 pub mod pictures;

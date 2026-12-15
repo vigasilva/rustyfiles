@@ -184,8 +184,13 @@ fn agent_with(body_limit: std::time::Duration) -> ureq::Agent {
     let mut config = ureq::Agent::config_builder()
         .timeout_connect(Some(std::time::Duration::from_secs(15)))
         .timeout_recv_body(Some(body_limit))
-        .http_status_as_error(false)
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
+        .http_status_as_error(false);
+    // Windows uses the system trust store. The Linux build ships ureq's WebPKI roots
+    // and does not include its platform verifier, which would panic on HTTPS requests.
+    #[cfg(windows)]
+    {
+        config = config.tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
+    }
     if let Some(proxy) = proxy() {
         config = config.proxy(Some(proxy));
     }

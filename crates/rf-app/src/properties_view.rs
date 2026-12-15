@@ -41,20 +41,26 @@ const SYSTEM: u32 = 0x4;
 
 thread_local! {
     /// The Properties windows that are open: the items each one shows (see [`same_items`]), whether it is locked, its window.
-    static OPEN: std::cell::RefCell<Vec<(Vec<String>, bool, AnyWindowHandle)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static OPEN: std::cell::RefCell<Vec<(Vec<PathBuf>, bool, AnyWindowHandle)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The items of a Properties window as one value that is equal for the same items in any order and any letter case.
-fn same_items(paths: &[PathBuf]) -> Vec<String> {
-    let mut key: Vec<String> = paths.iter().map(|p| p.to_string_lossy().trim_end_matches('\\').to_lowercase()).collect();
+/// The items of a Properties window as one key, independent of selection order.
+fn same_items(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut key: Vec<PathBuf> = paths.iter().map(|p| {
+        if cfg!(windows) {
+            PathBuf::from(p.to_string_lossy().trim_end_matches('\\').to_lowercase())
+        } else {
+            p.clone()
+        }
+    }).collect();
     key.sort();
     key.dedup();
     key
 }
 
 /// The window that already shows exactly these items, if it is still open. Windows that were closed leave the list here.
-fn open_window_for(key: &[String], locked: bool, cx: &mut App) -> Option<AnyWindowHandle> {
-    let all: Vec<(Vec<String>, bool, AnyWindowHandle)> = OPEN.with(|o| std::mem::take(&mut *o.borrow_mut()));
+fn open_window_for(key: &[PathBuf], locked: bool, cx: &mut App) -> Option<AnyWindowHandle> {
+    let all: Vec<(Vec<PathBuf>, bool, AnyWindowHandle)> = OPEN.with(|o| std::mem::take(&mut *o.borrow_mut()));
     let alive: Vec<_> = all.into_iter().filter(|(_, _, h)| h.update(cx, |_, _, _| ()).is_ok()).collect();
     let found = alive.iter().find(|(k, l, _)| k.as_slice() == key && *l == locked).map(|(_, _, h)| *h);
     OPEN.with(|o| *o.borrow_mut() = alive);
@@ -123,6 +129,14 @@ fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: bool
         window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         ..TitleBar::window_options()
     };
+    #[cfg(target_os = "linux")]
+    let options = WindowOptions {
+        kind: WindowKind::Dialog,
+        app_id: Some("com.rustyfiles.linux".into()),
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Opaque,
+        ..options
+    };
     match gpui_kit::open_window(options, cx, move |window, cx| {
         // it often lies over a main window: with glass behind it, the glass must not bend its picture
         crate::glass::keep_out_of_capture(crate::look::window::hwnd_of(window));
@@ -171,7 +185,7 @@ fn default_start_page(paths: &[PathBuf], start: Page) -> Page {
         return start;
     }
     match ext_of(&paths[0]).as_str() {
-        "lnk" => Page::Shortcut,
+        "lnk" if cfg!(windows) => Page::Shortcut,
         "url" | "website" => Page::WebShortcut,
         _ => Page::General,
     }
@@ -192,6 +206,7 @@ fn fit_size(wanted: [f32; 2], screen: Option<[f32; 2]>) -> [f32; 2] {
 mod size_tests {
     use super::{DEFAULT_SIZE, fit_size};
 
+    #[cfg(windows)]
     #[test]
     fn a_window_is_found_again_by_its_items_in_any_order_and_letter_case() {
         use super::same_items;
@@ -202,6 +217,17 @@ mod size_tests {
         assert_ne!(a, same_items(&[PathBuf::from(r"C:\Docs\a.txt")]));
         // a folder with and without its closing backslash is one item
         assert_eq!(same_items(&[PathBuf::from(r"C:\Docs\")]), same_items(&[PathBuf::from(r"C:\Docs")]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_window_matches_paths_in_any_order_and_preserves_case() {
+        use super::same_items;
+        use std::path::PathBuf;
+        let lower = PathBuf::from("/tmp/item.txt");
+        let upper = PathBuf::from("/tmp/Item.txt");
+        assert_eq!(same_items(&[lower.clone(), upper.clone()]), same_items(&[upper.clone(), lower.clone()]));
+        assert_ne!(same_items(&[lower]), same_items(&[upper]));
     }
 
     #[test]
@@ -1066,26 +1092,38 @@ impl PropsView {
     /// Windows' "Open with" chooser for the type; the new default shows when it closes.
     fn change_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.single().map(Path::to_path_buf) else { return };
-        let owner = Self::hwnd(window);
-        let (tx, rx) = futures::channel::oneshot::channel();
-        rf_win::sta::run(move |_| {
-            #[cfg(windows)]
-            let _ = rf_win::shell::open_with_dialog(windows::Win32::Foundation::HWND(owner as *mut _), &p);
-            #[cfg(not(windows))]
-            let _ = rf_win::shell::open_with_dialog(owner, &p);
-            let _ = tx.send(rf_win::fileinfo::opens_with(&p));
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(app) = rx.await {
-                let _ = this.update(cx, |v, cx| {
-                    if let Some(Ok(i)) = &mut v.info {
-                        i.opens_with = app;
+        #[cfg(target_os = "linux")]
+        {
+            let view = cx.entity().downgrade();
+            crate::linux_open_with::change_default(p, move |name, cx| {
+                let _ = view.update(cx, |v, cx| {
+                    if let Some(Ok(info)) = &mut v.info {
+                        info.opens_with = Some(name);
                     }
                     cx.notify();
                 });
-            }
-        })
-        .detach();
+            }, window, cx);
+        }
+        #[cfg(windows)]
+        {
+            let owner = Self::hwnd(window);
+            let (tx, rx) = futures::channel::oneshot::channel();
+            rf_win::sta::run(move |_| {
+                let _ = rf_win::shell::open_with_dialog(windows::Win32::Foundation::HWND(owner as *mut _), &p);
+                let _ = tx.send(rf_win::fileinfo::opens_with(&p));
+            });
+            cx.spawn(async move |this, cx| {
+                if let Ok(app) = rx.await {
+                    let _ = this.update(cx, |v, cx| {
+                        if let Some(Ok(i)) = &mut v.info {
+                            i.opens_with = app;
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     /// Windows' "Change Icon" dialog; `apply` takes the choice to the shortcut or the folder.
@@ -1145,7 +1183,9 @@ impl PropsView {
         if self.compat_exe.is_some() {
             pages.push((Page::Compat, t!("Uyumluluk")));
         }
-        pages.push((Page::Security, t!("Güvenlik")));
+        if cfg!(windows) {
+            pages.push((Page::Security, t!("Güvenlik")));
+        }
         if !info.is_dir {
             pages.push((Page::Details, t!("Ayrıntılar")));
         }
@@ -1153,9 +1193,11 @@ impl PropsView {
             pages.push((Page::Signatures, t!("Dijital imzalar")));
         }
         if info.is_dir {
-            pages.push((Page::Sharing, t!("Paylaşım")));
-            if self.drive.is_none() && !is_root(path) {
-                pages.push((Page::Customize, t!("Özelleştir")));
+            if cfg!(windows) {
+                pages.push((Page::Sharing, t!("Paylaşım")));
+                if self.drive.is_none() && !is_root(path) {
+                    pages.push((Page::Customize, t!("Özelleştir")));
+                }
             }
         } else {
             pages.push((Page::Hashes, t!("Karmalar")));
@@ -1252,7 +1294,7 @@ impl PropsView {
         }
 
         // (the attributes of an item inside an archive cannot be set: there is no file to set them on)
-        if !self.in_archive() {
+        if cfg!(windows) && !self.in_archive() {
             out.push(self.render_attrs(p, cx));
         }
 
@@ -1271,8 +1313,8 @@ impl PropsView {
             ));
         }
         out.push(
-            link_button(p, "win-props", L::ExternalLink, t!("Windows özellikleri (önceki sürümler ve diğerleri)…")).when(cfg!(target_os = "linux"), |d| d.hidden())
-                .when(self.in_archive(), |d| d.hidden()).on_click(cx.listener(|v, _, _, _| v.windows_properties()))
+            link_button(p, "win-props", L::ExternalLink, t!("Windows özellikleri (önceki sürümler ve diğerleri)…"))
+                .when(self.in_archive() || !cfg!(windows), |d| d.hidden()).on_click(cx.listener(|v, _, _, _| v.windows_properties()))
                 .into_any_element(),
         );
         out
@@ -1417,7 +1459,7 @@ impl PropsView {
         }
         out.push(
             link_button(p, "win-props", L::ExternalLink, t!("Windows özellikleri (araçlar, donanım, kota)…"))
-                .when(self.in_archive(), |d| d.hidden()).on_click(cx.listener(|v, _, _, _| v.windows_properties()))
+                .when(self.in_archive() || !cfg!(windows), |d| d.hidden()).on_click(cx.listener(|v, _, _, _| v.windows_properties()))
                 .into_any_element(),
         );
         out
@@ -1967,6 +2009,13 @@ fn load_one(p: &Path) -> Loaded {
         return l;
     }
     let info = rf_win::fileinfo::info(p).map_err(|e| e.to_string());
+    #[cfg(target_os = "linux")]
+    let info = info.map(|mut info| {
+        if !info.is_dir {
+            info.opens_with = rf_win::fileinfo::opens_with(p);
+        }
+        info
+    });
     let is_dir = info.as_ref().is_ok_and(|i| i.is_dir);
     let is_file = info.as_ref().is_ok_and(|i| !i.is_dir);
     l.blocked = is_file && rf_win::fileinfo::zone_blocked(p);
@@ -2402,7 +2451,7 @@ impl Render for PropsView {
 
         v_flex()
             .size_full()
-            .bg(p.window_bg)
+            .bg(if cfg!(target_os = "linux") { p.card_bg } else { p.window_bg })
             .text_color(p.text)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {

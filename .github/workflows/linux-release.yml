@@ -1,0 +1,42 @@
+name: Linux distribution build
+
+on:
+  push:
+    tags: ['linux-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake pkg-config libssl-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-dev \
+            libfontconfig1-dev libfreetype6-dev libvulkan-dev
+      - name: Build Linux binaries
+        run: |
+          rustup update stable
+          cargo +stable build --locked --release -p rf-app -p rf-portal --bin rustyfiles --bin rustyfiles-portal
+          ldd target/release/rustyfiles
+          ldd target/release/rustyfiles-portal
+      - name: Stage and archive
+        run: |
+          name="rustyfiles-${GITHUB_REF_NAME}-x86_64-gnu"
+          bash packaging/linux/stage.sh target/release "$name"
+          install -m644 LICENSE README.linux.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustyfiles-x86_64-gnu
+          path: |
+            rustyfiles-*.tar.gz
+            rustyfiles-*.tar.gz.sha256
+          if-no-files-found: error
